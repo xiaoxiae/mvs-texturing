@@ -95,6 +95,18 @@ struct Settings {
     bool nadir_mode = false;
 
     int max_texture_size = 8 * 1024;
+
+    /* Target texel density in texels per world unit (e.g. per meter when the
+     * mesh is in meters). After patch extraction at native source-image
+     * resolution, each patch is downsampled so its dimensions match this
+     * world-space density. 0 = disabled (use native source resolution). */
+    float texel_density = 0.0f;
+
+    /* Padding (in pixels) reserved around each patch within an atlas, used
+     * for both bin-packing slack and the iterative edge-padding dilation.
+     * Negative = use the original heuristic (atlas_size >> 7). For non-mipmapped
+     * reference textures, 1-4 px is plenty. */
+    int atlas_padding = -1;
 };
 
 TEX_NAMESPACE_END

@@ -54,9 +54,11 @@ class TextureAtlas {
         void merge_texcoords(void);
 
     public:
-        TextureAtlas(unsigned int size, mve::ImageType type, bool grayscale);
+        TextureAtlas(unsigned int size, mve::ImageType type, bool grayscale,
+            int padding_override = -1);
 
-        static TextureAtlas::Ptr create(unsigned int size, mve::ImageType type, bool grayscale);
+        static TextureAtlas::Ptr create(unsigned int size, mve::ImageType type,
+            bool grayscale, int padding_override = -1);
 
         Faces const & get_faces(void) const;
         TexcoordIds const & get_texcoord_ids(void) const;
@@ -70,8 +72,9 @@ class TextureAtlas {
 };
 
 inline TextureAtlas::Ptr
-TextureAtlas::create(unsigned int size, mve::ImageType type, bool grayscale) {
-    return Ptr(new TextureAtlas(size, type, grayscale));
+TextureAtlas::create(unsigned int size, mve::ImageType type, bool grayscale,
+    int padding_override) {
+    return Ptr(new TextureAtlas(size, type, grayscale, padding_override));
 }
 
 inline TextureAtlas::Faces const &

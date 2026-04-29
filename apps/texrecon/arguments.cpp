@@ -20,6 +20,8 @@
 #define NADIR_MODE    "nadir_mode"
 #define NUM_THREADS "num_threads"
 #define MAX_TEXTURE_SIZE "max_texture_size"
+#define TEXEL_DENSITY "texel_density"
+#define ATLAS_PADDING "atlas_padding"
 
 Arguments parse_args(int argc, char **argv) {
     util::Arguments args;
@@ -95,6 +97,15 @@ Arguments parse_args(int argc, char **argv) {
         "How many threads to use. Set 1 for determinism.");
     args.add_option('\0', MAX_TEXTURE_SIZE, true,
         "Maximum size of output textures.");
+    args.add_option('\0', TEXEL_DENSITY, true,
+        "Target texel density in texels per world unit (e.g. per meter when "
+        "the mesh is in meters). Each patch is downsampled to match this "
+        "world-space density. 0 = native source resolution (default).");
+    args.add_option('\0', ATLAS_PADDING, true,
+        "Padding in pixels around each patch in the atlas (used for both "
+        "bin-packing slack and the iterative edge dilation). Default: "
+        "atlas_size / 128 (mipmap-safe). Use 1-4 for non-mipmapped reference "
+        "textures.");
     args.parse(argc, argv);
 
     Arguments conf;
@@ -158,6 +169,10 @@ Arguments parse_args(int argc, char **argv) {
                 conf.num_threads = std::stoi(i->arg);
             } else if (i->opt->lopt == MAX_TEXTURE_SIZE) {
                 conf.settings.max_texture_size = std::stoi(i->arg);
+            } else if (i->opt->lopt == TEXEL_DENSITY) {
+                conf.settings.texel_density = std::stof(i->arg);
+            } else if (i->opt->lopt == ATLAS_PADDING) {
+                conf.settings.atlas_padding = std::stoi(i->arg);
             } else {
                 throw std::invalid_argument("Invalid long option");
             }

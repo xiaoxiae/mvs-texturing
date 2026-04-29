@@ -17,8 +17,13 @@
 #include "texture_atlas.h"
 
 
-TextureAtlas::TextureAtlas(unsigned int size, mve::ImageType type, bool grayscale) :
-    size(size), padding(size >> 7), finalized(false), grayscale(grayscale) {
+TextureAtlas::TextureAtlas(unsigned int size, mve::ImageType type, bool grayscale,
+    int padding_override) :
+    size(size),
+    padding(padding_override >= 0
+        ? static_cast<unsigned int>(padding_override)
+        : (size >> 7)),
+    finalized(false), grayscale(grayscale) {
 
     bin = RectangularBin::create(size, size);
 

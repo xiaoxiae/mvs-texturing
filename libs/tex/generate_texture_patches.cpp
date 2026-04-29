@@ -112,38 +112,90 @@ generate_candidate(int label, TextureView const & texture_view,
     assert(max_x < view_image->width());
     assert(max_y < view_image->height());
 
-    int width = max_x - min_x + 1;
-    int height = max_y - min_y + 1;
+    int const native_w = max_x - min_x + 1;
+    int const native_h = max_y - min_y + 1;
 
-    /* Add border and adjust min accordingly. */
-    width += 2 * texture_patch_border;
-    height += 2 * texture_patch_border;
-    min_x -= texture_patch_border;
-    min_y -= texture_patch_border;
-
-    /* Calculate the relative texcoords. */
-    math::Vec2f min(min_x, min_y);
-    for (std::size_t i = 0; i < texcoords.size(); ++i) {
-        texcoords[i] = texcoords[i] - min;
+    /* Compute the target patch dimensions from the texel density BEFORE
+     * touching the source image: skip the wasteful crop-at-native-then-rescale
+     * dance. We sample directly at the target resolution. */
+    int inner_w = native_w;
+    int inner_h = native_h;
+    if (settings.texel_density > 0.0f) {
+        float world_area = 0.0f;
+        for (std::size_t i = 0; i < faces.size(); ++i) {
+            math::Vec3f const & v0 = vertices[mesh_faces[faces[i] * 3 + 0]];
+            math::Vec3f const & v1 = vertices[mesh_faces[faces[i] * 3 + 1]];
+            math::Vec3f const & v2 = vertices[mesh_faces[faces[i] * 3 + 2]];
+            world_area += 0.5f * (v1 - v0).cross(v2 - v0).norm();
+        }
+        float const td = settings.texel_density;
+        float const target_pixels = world_area * td * td;
+        float const native_pixels =
+            static_cast<float>(native_w) * static_cast<float>(native_h);
+        if (target_pixels > 0.0f && target_pixels < native_pixels) {
+            float const scale = std::sqrt(target_pixels / native_pixels);
+            inner_w = std::max(1, static_cast<int>(std::round(native_w * scale)));
+            inner_h = std::max(1, static_cast<int>(std::round(native_h * scale)));
+        }
     }
 
-    mve::FloatImage::Ptr image;
-    if (view_image->get_type() == mve::IMAGE_TYPE_FLOAT){
-        mve::FloatImage::Ptr float_image = texture_view.get_image<float>();
-        image = mve::image::crop<float>(float_image, width, height, min_x, min_y, *math::Vec3f(3.402823466E38, 0, 3.402823466E38));
-    }else if (view_image->get_type() == mve::IMAGE_TYPE_UINT16){
-        mve::RawImage::Ptr raw_image = texture_view.get_image<uint16_t>();
-        raw_image = mve::image::crop<uint16_t>(raw_image, width, height, min_x, min_y, *math::Vec3us(65535, 0, 65535));
-        image = mve::image::raw_to_float_image(raw_image);
-    }else{
-        mve::ByteImage::Ptr byte_image;
-        byte_image = mve::image::crop(texture_view.get_image<uint8_t>(), width, height, min_x, min_y, *math::Vec3uc(255, 0, 255));
-        image = mve::image::byte_to_float_image(byte_image);
+    int width  = inner_w + 2 * texture_patch_border;
+    int height = inner_h + 2 * texture_patch_border;
+
+    /* Map texcoords from source-image pixel space → target patch pixel space.
+     * texcoord_target = (texcoord_source - source_min) * (inner / native) + border. */
+    float const tx_scale = static_cast<float>(inner_w) / static_cast<float>(native_w);
+    float const ty_scale = static_cast<float>(inner_h) / static_cast<float>(native_h);
+    for (std::size_t i = 0; i < texcoords.size(); ++i) {
+        texcoords[i][0] = (texcoords[i][0] - static_cast<float>(min_x)) * tx_scale
+                          + static_cast<float>(texture_patch_border);
+        texcoords[i][1] = (texcoords[i][1] - static_cast<float>(min_y)) * ty_scale
+                          + static_cast<float>(texture_patch_border);
+    }
+
+    /* Allocate the patch image at target size and bilinear-sample the source
+     * view directly into the inner region. The border ring stays zero. */
+    mve::FloatImage::Ptr float_view;
+    if (view_image->get_type() == mve::IMAGE_TYPE_FLOAT) {
+        float_view = texture_view.get_image<float>();
+    } else if (view_image->get_type() == mve::IMAGE_TYPE_UINT16) {
+        float_view = mve::image::raw_to_float_image(texture_view.get_image<uint16_t>());
+    } else {
+        float_view = mve::image::byte_to_float_image(texture_view.get_image<uint8_t>());
+    }
+
+    int const view_w = float_view->width();
+    int const view_h = float_view->height();
+    mve::FloatImage::Ptr image = mve::FloatImage::create(width, height, 3);
+    image->fill(0.0f);
+
+    /* Inverse mapping: target inner pixel (tx, ty) → source pixel (sx, sy). */
+    float const inv_tx_scale = static_cast<float>(native_w) / static_cast<float>(inner_w);
+    float const inv_ty_scale = static_cast<float>(native_h) / static_cast<float>(inner_h);
+    for (int ty = 0; ty < inner_h; ++ty) {
+        for (int tx = 0; tx < inner_w; ++tx) {
+            float const sx = static_cast<float>(min_x) + (static_cast<float>(tx) + 0.5f) * inv_tx_scale - 0.5f;
+            float const sy = static_cast<float>(min_y) + (static_cast<float>(ty) + 0.5f) * inv_ty_scale - 0.5f;
+            float const cx = std::max(0.0f, std::min(static_cast<float>(view_w - 1), sx));
+            float const cy = std::max(0.0f, std::min(static_cast<float>(view_h - 1), sy));
+            math::Vec3f color;
+            float_view->linear_at(cx, cy, *color);
+            int const ox = tx + texture_patch_border;
+            int const oy = ty + texture_patch_border;
+            for (int c = 0; c < 3; ++c) {
+                image->at(ox, oy, c) = color[c];
+            }
+        }
     }
 
     if (settings.tone_mapping == TONE_MAPPING_GAMMA) {
         mve::image::gamma_correct(image, 2.2f);
     }
+
+    /* Set min_x/min_y to the post-border-padded values so the bounding-box
+     * Rect stored in the candidate matches downstream expectations. */
+    min_x -= texture_patch_border;
+    min_y -= texture_patch_border;
 
     TexturePatchCandidate texture_patch_candidate =
         {Rect<int>(min_x, min_y, max_x, max_y),
@@ -495,28 +547,38 @@ generate_texture_patches(UniGraph const & graph, mve::TriangleMesh::ConstPtr mes
         }
         texture_view->release_image();
 
-        /* Merge candidates which contain the same image content. */
+        /* Merge candidates which contain the same image content.
+         *
+         * Disabled when --texel_density is set: each patch is downsampled to
+         * its own world-area/native-pixels ratio, so they no longer share a
+         * common pixel coordinate system. The merge step computes offsets in
+         * source-pixel space and pushes texcoords across patches assuming
+         * shared scale — that produces out-of-bounds texcoord references and
+         * heap corruption. We trade the merge optimization (fewer patches)
+         * for correctness; downstream atlas packing still works fine. */
         std::list<TexturePatchCandidate>::iterator it, sit;
-        for (it = candidates.begin(); it != candidates.end(); ++it) {
-            for (sit = candidates.begin(); sit != candidates.end();) {
-                Rect<int> bounding_box = sit->bounding_box;
-                if (it != sit && bounding_box.is_inside(&it->bounding_box)) {
-                    TexturePatch::Faces & faces = it->texture_patch->get_faces();
-                    TexturePatch::Faces & ofaces = sit->texture_patch->get_faces();
-                    faces.insert(faces.end(), ofaces.begin(), ofaces.end());
+        if (settings.texel_density <= 0.0f) {
+            for (it = candidates.begin(); it != candidates.end(); ++it) {
+                for (sit = candidates.begin(); sit != candidates.end();) {
+                    Rect<int> bounding_box = sit->bounding_box;
+                    if (it != sit && bounding_box.is_inside(&it->bounding_box)) {
+                        TexturePatch::Faces & faces = it->texture_patch->get_faces();
+                        TexturePatch::Faces & ofaces = sit->texture_patch->get_faces();
+                        faces.insert(faces.end(), ofaces.begin(), ofaces.end());
 
-                    TexturePatch::Texcoords & texcoords = it->texture_patch->get_texcoords();
-                    TexturePatch::Texcoords & otexcoords = sit->texture_patch->get_texcoords();
-                    math::Vec2f offset;
-                    offset[0] = sit->bounding_box.min_x - it->bounding_box.min_x;
-                    offset[1] = sit->bounding_box.min_y - it->bounding_box.min_y;
-                    for (std::size_t i = 0; i < otexcoords.size(); ++i) {
-                        texcoords.push_back(otexcoords[i] + offset);
+                        TexturePatch::Texcoords & texcoords = it->texture_patch->get_texcoords();
+                        TexturePatch::Texcoords & otexcoords = sit->texture_patch->get_texcoords();
+                        math::Vec2f offset;
+                        offset[0] = sit->bounding_box.min_x - it->bounding_box.min_x;
+                        offset[1] = sit->bounding_box.min_y - it->bounding_box.min_y;
+                        for (std::size_t i = 0; i < otexcoords.size(); ++i) {
+                            texcoords.push_back(otexcoords[i] + offset);
+                        }
+
+                        sit = candidates.erase(sit);
+                    } else {
+                        ++sit;
                     }
-
-                    sit = candidates.erase(sit);
-                } else {
-                    ++sit;
                 }
             }
         }

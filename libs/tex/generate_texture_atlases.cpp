@@ -39,7 +39,9 @@ calculate_texture_size(std::list<TexturePatch::ConstPtr> const & texture_patches
         unsigned int total_area = 0;
         unsigned int max_width = 0;
         unsigned int max_height = 0;
-        unsigned int padding = size >> 7;
+        unsigned int padding = (settings.atlas_padding >= 0)
+            ? static_cast<unsigned int>(settings.atlas_padding)
+            : (size >> 7);
 
         for (TexturePatch::ConstPtr texture_patch : texture_patches) {
             unsigned int width = texture_patch->get_width() + 2 * padding;
@@ -127,7 +129,7 @@ generate_texture_atlases(std::vector<TexturePatch::Ptr> * orig_texture_patches,
     while (!texture_patches.empty()) {
         unsigned int texture_size = calculate_texture_size(texture_patches, settings);
 
-        texture_atlases->push_back(TextureAtlas::create(texture_size, type, grayscale));
+        texture_atlases->push_back(TextureAtlas::create(texture_size, type, grayscale, settings.atlas_padding));
         TextureAtlas::Ptr texture_atlas = texture_atlases->back();
 
         /* Try to insert each of the texture patches into the texture atlas. */
