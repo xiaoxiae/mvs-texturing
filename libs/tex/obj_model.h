@@ -21,6 +21,10 @@ public:
         std::size_t vertex_ids[3];
         std::size_t texcoord_ids[3];
         std::size_t normal_ids[3];
+        // Original face index in the input mesh. Used by the OBJ writer to
+        // emit faces in input-mesh order (preserving face IDs across the
+        // texturing round-trip), rather than grouped by atlas/material.
+        std::size_t original_face_id;
     };
 
     struct Group {

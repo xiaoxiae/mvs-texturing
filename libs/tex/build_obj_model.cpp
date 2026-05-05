@@ -113,6 +113,9 @@ build_model(mve::TriangleMesh::ConstPtr mesh,
             std::copy(vertex_ids, vertex_ids + 3, face.vertex_ids);
             std::copy(texcoord_ids, texcoord_ids + 3, face.texcoord_ids);
             std::copy(normal_ids, normal_ids + 3, face.normal_ids);
+            // Record the input-mesh face index so the OBJ writer can emit
+            // faces in original mesh order rather than atlas-grouped order.
+            face.original_face_id = atlas_faces[i];
         }
     }
     //TODO remove unreferenced vertices/normals.
