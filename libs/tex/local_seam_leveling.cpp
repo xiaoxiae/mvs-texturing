@@ -189,6 +189,21 @@ local_seam_leveling(UniGraph const & graph, mve::TriangleMesh::ConstPtr mesh,
     for (std::int64_t i = 0; i < texture_patches->size(); ++i) {
 #endif
         TexturePatch::Ptr texture_patch = texture_patches->at(i);
+
+        /* Skip the synthetic placeholder patch holding all faces for which
+         * no view was selected (label == 0, produced when --keep_unseen_faces
+         * is set). It carries a tiny 3x3 image whose blending_mask has 255s
+         * on the borders after adjust_colors(), which violates poisson_blend's
+         * `valid_mask` boundary precondition; in Release builds the assert is
+         * compiled out and Eigen's SparseLU SIGSEGVs on the resulting
+         * ill-formed system. The patch is also visually irrelevant — it
+         * only marks unseen faces — so seam-leveling it serves no purpose. */
+        if (texture_patch->get_label() == 0) {
+            texture_patch_counter.progress<SIMPLE>();
+            texture_patch_counter.inc();
+            continue;
+        }
+
         mve::FloatImage::Ptr image = texture_patch->get_image()->duplicate();
 
         /* Apply colors. */
@@ -202,10 +217,7 @@ local_seam_leveling(UniGraph const & graph, mve::TriangleMesh::ConstPtr mesh,
 
         texture_patch_counter.progress<SIMPLE>();
 
-        /* Only alter a small strip of texture patches originating from input images. */
-        if (texture_patch->get_label() != 0) {
-            texture_patch->prepare_blending_mask(STRIP_SIZE);
-        }
+        texture_patch->prepare_blending_mask(STRIP_SIZE);
 
         texture_patch->blend(image);
         texture_patch->release_blending_mask();
