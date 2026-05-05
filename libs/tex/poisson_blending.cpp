@@ -54,7 +54,22 @@ poisson_blend(mve::FloatImage::ConstPtr src, mve::ByteImage::ConstPtr mask,
     assert(src->height() == mask->height() && mask->height() == dest->height());
     assert(src->channels() == 3 && dest->channels() == 3);
     assert(mask->channels() == 1);
-    assert(valid_mask(mask));
+
+    /* Bail out gracefully if the mask violates poisson_blend's border invariant
+     * (no 255 pixels on the image border).  This can legitimately happen for
+     * tiny texture patches (e.g. 3x3) where ``TexturePatch::adjust_colors``
+     * during global seam leveling marks pixels inside a triangle as 255 — and
+     * for a 3x3 patch, "inside" pixels can land on the image border.  In that
+     * case the indices->at(i +/- width) lookups in the 255-branch below read
+     * past the image storage and we either feed garbage column indices into
+     * the sparse triplet list (corrupting setFromTriplets and segfaulting in
+     * Eigen's row->col-major copy) or, on smaller heaps, write past the
+     * destination buffer.
+     *
+     * Skipping the blend leaves ``dest`` unchanged, which is the correct
+     * fallback: the image already holds the original texture content; poisson
+     * smoothing is purely a quality-of-output step. */
+    if (!valid_mask(mask)) return;
 
     const int n = dest->get_pixel_amount();
     const int width = dest->width();
